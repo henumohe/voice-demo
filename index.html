@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>音声入力デモ - Web Speech API</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@300;400;500;700&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0e0f14;
+    --surface: #181a22;
+    --surface-hover: #1f2230;
+    --border: #2a2d3a;
+    --accent: #6c5ce7;
+    --accent-glow: rgba(108,92,231,0.2);
+    --accent-active: #ff4466;
+    --accent-active-glow: rgba(255,68,102,0.25);
+    --text-primary: #e8e6f0;
+    --text-secondary: #8b8a97;
+    --text-muted: #55546a;
+  }
+
+  body {
+    min-height: 100vh;
+    background: radial-gradient(ellipse at 50% 0%, var(--accent-glow), transparent 60%), var(--bg);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 20px;
+    font-family: 'Noto Sans JP', 'Hiragino Kaku Gothic ProN', sans-serif;
+    transition: background 0.6s ease;
+  }
+
+  body.listening {
+    background: radial-gradient(ellipse at 50% 0%, var(--accent-active-glow), transparent 60%), var(--bg);
+  }
+
+  @keyframes pulse-ring {
+    0% { transform: scale(1); opacity: 0.6; }
+    100% { transform: scale(1.8); opacity: 0; }
+  }
+
+  @keyframes fade-in-up {
+    0% { transform: translateY(12px); opacity: 0; }
+    100% { transform: translateY(0); opacity: 1; }
+  }
+
+  @keyframes bar-bounce {
+    0%, 100% { transform: scaleY(0.3); }
+    50% { transform: scaleY(1); }
+  }
+
+  .header {
+    text-align: center;
+    margin-bottom: 36px;
+    animation: fade-in-up 0.5s ease;
+  }
+  .header h1 {
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--text-primary);
+    letter-spacing: -0.02em;
+  }
+  .header p {
+    color: var(--text-secondary);
+    font-size: 14px;
+    margin-top: 8px;
+    font-weight: 300;
+  }
+
+  .card {
+    width: 100%;
+    max-width: 520px;
+    background: var(--surface);
+    border-radius: 20px;
+    border: 1px solid var(--border);
+    padding: 32px 28px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.4), 0 0 0 1px var(--border);
+  }
+
+  /* Mic Button */
+  .mic-wrapper {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 28px;
+  }
+  .mic-container {
+    position: relative;
+  }
+  .mic-btn {
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    border: none;
+    background: var(--accent);
+    color: #fff;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.3s ease;
+    box-shadow: 0 4px 24px var(--accent-glow), 0 0 0 4px var(--bg);
+    position: relative;
+    z-index: 1;
+  }
+  .mic-btn:hover { transform: scale(1.05); }
+  .mic-btn:active { transform: scale(0.97); }
+  .mic-btn.active {
+    background: var(--accent-active);
+    box-shadow: 0 4px 24px var(--accent-active-glow), 0 0 0 4px var(--bg);
+  }
+  .mic-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  .pulse-ring {
+    display: none;
+    position: absolute;
+    inset: -8px;
+    border-radius: 50%;
+    border: 2px solid var(--accent-active);
+    animation: pulse-ring 1.5s ease-out infinite;
+    pointer-events: none;
+  }
+  .pulse-ring-2 {
+    display: none;
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    border: 1.5px solid var(--accent-active);
+    animation: pulse-ring 1.5s ease-out 0.4s infinite;
+    pointer-events: none;
+  }
+  .listening .pulse-ring,
+  .listening .pulse-ring-2 {
+    display: block;
+  }
+
+  .audio-bars {
+    display: none;
+    gap: 3px;
+    align-items: center;
+    height: 20px;
+  }
+  .audio-bars.visible {
+    display: flex;
+  }
+  .audio-bar {
+    width: 3px;
+    height: 18px;
+    border-radius: 2px;
+    background: #fff;
+    transform-origin: center;
+  }
+  .audio-bar:nth-child(1) { animation: bar-bounce 0.8s ease-in-out 0s infinite; }
+  .audio-bar:nth-child(2) { animation: bar-bounce 0.8s ease-in-out 0.12s infinite; }
+  .audio-bar:nth-child(3) { animation: bar-bounce 0.8s ease-in-out 0.24s infinite; }
+  .audio-bar:nth-child(4) { animation: bar-bounce 0.8s ease-in-out 0.36s infinite; }
+  .audio-bar:nth-child(5) { animation: bar-bounce 0.8s ease-in-out 0.48s infinite; }
+
+  .mic-icon.hidden, .audio-bars:not(.visible) { display: none; }
+
+  /* Status */
+  .status {
+    text-align: center;
+    margin-bottom: 20px;
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--text-muted);
+    min-height: 20px;
+    transition: color 0.3s;
+  }
+  .status.listening { color: var(--accent-active); }
+  .status.error { color: #ff6b6b; }
+
+  /* Debug */
+  .debug {
+    text-align: center;
+    margin-bottom: 12px;
+    font-size: 11px;
+    color: var(--text-muted);
+    background: rgba(255,255,255,0.03);
+    border-radius: 8px;
+    padding: 8px 12px;
+    display: none;
+  }
+  .debug.visible { display: block; }
+
+  /* Textarea */
+  .textarea-wrapper {
+    position: relative;
+    margin-bottom: 16px;
+  }
+  textarea {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 18px;
+    color: var(--text-primary);
+    font-size: 16px;
+    line-height: 1.7;
+    resize: vertical;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.3s, box-shadow 0.3s;
+    min-height: 140px;
+  }
+  textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-glow);
+  }
+  textarea.listening {
+    border-color: var(--accent-active);
+    box-shadow: 0 0 0 3px var(--accent-active-glow);
+  }
+  .interim-badge {
+    display: none;
+    position: absolute;
+    bottom: 12px;
+    right: 14px;
+    font-size: 11px;
+    color: var(--text-muted);
+    background: var(--bg);
+    padding: 2px 8px;
+    border-radius: 6px;
+  }
+  .interim-badge.visible { display: block; }
+
+  /* Char Count */
+  .char-count {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-bottom: 20px;
+    padding: 0 4px;
+    min-height: 18px;
+  }
+
+  /* Action Buttons */
+  .actions {
+    display: flex;
+    gap: 10px;
+  }
+  .action-btn {
+    flex: 1;
+    padding: 12px 0;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface-hover);
+    color: var(--text-primary);
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 500;
+    font-family: inherit;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    transition: all 0.2s;
+  }
+  .action-btn:hover { background: var(--border); }
+  .action-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+    color: var(--text-muted);
+  }
+  .action-btn:disabled:hover { background: var(--surface-hover); }
+
+  /* History */
+  .history {
+    width: 100%;
+    max-width: 520px;
+    margin-top: 20px;
+    animation: fade-in-up 0.4s ease;
+  }
+  .history-label {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-bottom: 10px;
+    padding-left: 4px;
+  }
+  .history-item {
+    width: 100%;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 16px;
+    color: var(--text-secondary);
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+    font-family: inherit;
+    line-height: 1.5;
+    transition: background 0.2s;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-bottom: 8px;
+  }
+  .history-item:hover { background: var(--surface-hover); }
+
+  .footer {
+    margin-top: 32px;
+    font-size: 11px;
+    color: var(--text-muted);
+    text-align: center;
+    max-width: 400px;
+    line-height: 1.6;
+  }
+</style>
+</head>
+<body>
+
+  <div class="header">
+    <h1>音声入力デモ</h1>
+    <p>Web Speech API ・ 日本語対応</p>
+  </div>
+
+  <div class="card">
+    <!-- Mic Button -->
+    <div class="mic-wrapper">
+      <div class="mic-container" id="micContainer">
+        <div class="pulse-ring"></div>
+        <div class="pulse-ring-2"></div>
+        <button class="mic-btn" id="micBtn" aria-label="音声入力開始">
+          <svg class="mic-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="1" width="6" height="12" rx="3"/>
+            <path d="M19 10v1a7 7 0 0 1-14 0v-1"/>
+            <line x1="12" y1="19" x2="12" y2="23"/>
+            <line x1="8" y1="23" x2="16" y2="23"/>
+          </svg>
+          <div class="audio-bars" id="audioBars">
+            <div class="audio-bar"></div>
+            <div class="audio-bar"></div>
+            <div class="audio-bar"></div>
+            <div class="audio-bar"></div>
+            <div class="audio-bar"></div>
+          </div>
+        </button>
+      </div>
+    </div>
+
+    <!-- Status -->
+    <div class="status" id="status">マイクボタンを押して話しかけてください</div>
+
+    <!-- Debug -->
+    <div class="debug" id="debug"></div>
+
+    <!-- Textarea -->
+    <div class="textarea-wrapper">
+      <textarea id="textArea" placeholder="ここに音声がテキストとして表示されます..." rows="6"></textarea>
+      <div class="interim-badge" id="interimBadge">認識中...</div>
+    </div>
+
+    <!-- Char Count -->
+    <div class="char-count" id="charCount"></div>
+
+    <!-- Actions -->
+    <div class="actions">
+      <button class="action-btn" id="copyBtn" disabled>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="9" y="9" width="13" height="13" rx="2"/>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+        </svg>
+        <span id="copyLabel">コピー</span>
+      </button>
+      <button class="action-btn" id="clearBtn" disabled>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+        </svg>
+        クリア
+      </button>
+    </div>
+  </div>
+
+  <!-- History -->
+  <div class="history" id="historySection" style="display:none;">
+    <p class="history-label">履歴（クリックで復元）</p>
+    <div id="historyList"></div>
+  </div>
+
+  <p class="footer">
+    ※ このファイルをローカルで開いている場合、Chromeはマイクのアクセス許可を求めます。「許可」を選択してください。<br>
+    iOS Safariでは対応が限定的です。Chrome（PC/Android）推奨。
+  </p>
+
+<script>
+(function() {
+  // ── Elements ──
+  const micBtn = document.getElementById('micBtn');
+  const micContainer = document.getElementById('micContainer');
+  const micIcon = document.querySelector('.mic-icon');
+  const audioBars = document.getElementById('audioBars');
+  const statusEl = document.getElementById('status');
+  const debugEl = document.getElementById('debug');
+  const textArea = document.getElementById('textArea');
+  const interimBadge = document.getElementById('interimBadge');
+  const charCount = document.getElementById('charCount');
+  const copyBtn = document.getElementById('copyBtn');
+  const copyLabel = document.getElementById('copyLabel');
+  const clearBtn = document.getElementById('clearBtn');
+  const historySection = document.getElementById('historySection');
+  const historyList = document.getElementById('historyList');
+
+  let recognition = null;
+  let isListening = false;
+  let finalText = '';
+  let history = [];
+
+  // ── Check Support ──
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    micBtn.disabled = true;
+    statusEl.textContent = 'このブラウザは Web Speech API に対応していません';
+    statusEl.classList.add('error');
+    showDebug('SpeechRecognition API が見つかりません。Chrome 33+ を使用してください。');
+    return;
+  }
+
+  showDebug('✓ Web Speech API 対応ブラウザを検出しました');
+
+  // ── Functions ──
+  function showDebug(msg) {
+    debugEl.textContent = msg;
+    debugEl.classList.add('visible');
+  }
+
+  function updateButtons() {
+    const hasText = textArea.value.length > 0;
+    copyBtn.disabled = !hasText;
+    clearBtn.disabled = !hasText;
+    charCount.textContent = hasText ? `${textArea.value.length} 文字` : '';
+  }
+
+  function setListeningUI(on) {
+    isListening = on;
+    if (on) {
+      micBtn.classList.add('active');
+      micContainer.classList.add('listening');
+      micIcon.classList.add('hidden');
+      audioBars.classList.add('visible');
+      textArea.classList.add('listening');
+      document.body.classList.add('listening');
+      micBtn.setAttribute('aria-label', '停止');
+      statusEl.textContent = '聞き取り中...';
+      statusEl.className = 'status listening';
+    } else {
+      micBtn.classList.remove('active');
+      micContainer.classList.remove('listening');
+      micIcon.classList.remove('hidden');
+      audioBars.classList.remove('visible');
+      textArea.classList.remove('listening');
+      document.body.classList.remove('listening');
+      micBtn.setAttribute('aria-label', '音声入力開始');
+      interimBadge.classList.remove('visible');
+    }
+  }
+
+  function startListening() {
+    recognition = new SpeechRecognition();
+    recognition.lang = 'ja-JP';
+    recognition.continuous = true;
+    recognition.interimResults = true;
+
+    recognition.onstart = function() {
+      setListeningUI(true);
+      showDebug('✓ 音声認識が開始されました。話しかけてください。');
+      finalText = textArea.value;
+    };
+
+    recognition.onresult = function(event) {
+      let interimTranscript = '';
+      let newFinal = '';
+
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const transcript = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          newFinal += transcript;
+        } else {
+          interimTranscript += transcript;
+        }
+      }
+
+      if (newFinal) {
+        finalText += newFinal;
+        textArea.value = finalText;
+        interimBadge.classList.remove('visible');
+        showDebug('✓ テキスト確定: 「' + newFinal + '」');
+      }
+
+      if (interimTranscript) {
+        textArea.value = finalText + interimTranscript;
+        interimBadge.classList.add('visible');
+      }
+
+      updateButtons();
+    };
+
+    recognition.onerror = function(event) {
+      console.error('Speech recognition error:', event.error);
+      let msg = '';
+      switch (event.error) {
+        case 'not-allowed':
+          msg = 'マイクへのアクセスが拒否されました。ブラウザの設定を確認してください。';
+          break;
+        case 'no-speech':
+          msg = '音声が検出されませんでした。もう一度お試しください。';
+          break;
+        case 'audio-capture':
+          msg = 'マイクが見つかりません。マイクが接続されているか確認してください。';
+          break;
+        case 'network':
+          msg = 'ネットワークエラーが発生しました。インターネット接続を確認してください。';
+          break;
+        default:
+          msg = 'エラーが発生しました: ' + event.error;
+      }
+      statusEl.textContent = msg;
+      statusEl.className = 'status error';
+      showDebug('✗ エラー: ' + event.error);
+      setListeningUI(false);
+    };
+
+    recognition.onend = function() {
+      if (isListening) {
+        // Unexpected end - show status
+        showDebug('音声認識が終了しました');
+        statusEl.textContent = 'マイクボタンを押して話しかけてください';
+        statusEl.className = 'status';
+      }
+      setListeningUI(false);
+    };
+
+    try {
+      recognition.start();
+      showDebug('音声認識を開始しています... (マイクの許可を求められる場合があります)');
+    } catch (e) {
+      showDebug('✗ 開始エラー: ' + e.message);
+      statusEl.textContent = 'エラー: ' + e.message;
+      statusEl.className = 'status error';
+    }
+  }
+
+  function stopListening() {
+    if (recognition) {
+      recognition.stop();
+      recognition = null;
+    }
+    setListeningUI(false);
+    statusEl.textContent = 'マイクボタンを押して話しかけてください';
+    statusEl.className = 'status';
+    showDebug('停止しました');
+    textArea.value = finalText; // remove any interim text
+    updateButtons();
+  }
+
+  // ── Event Listeners ──
+  micBtn.addEventListener('click', function() {
+    if (isListening) {
+      stopListening();
+    } else {
+      startListening();
+    }
+  });
+
+  textArea.addEventListener('input', function() {
+    finalText = textArea.value;
+    updateButtons();
+  });
+
+  copyBtn.addEventListener('click', async function() {
+    if (!textArea.value) return;
+    try {
+      await navigator.clipboard.writeText(textArea.value);
+      copyLabel.textContent = 'コピー済み ✓';
+      setTimeout(() => { copyLabel.textContent = 'コピー'; }, 1500);
+    } catch (e) {
+      // Fallback
+      textArea.select();
+      document.execCommand('copy');
+      copyLabel.textContent = 'コピー済み ✓';
+      setTimeout(() => { copyLabel.textContent = 'コピー'; }, 1500);
+    }
+  });
+
+  clearBtn.addEventListener('click', function() {
+    if (textArea.value) {
+      history.unshift(textArea.value);
+      if (history.length > 5) history.pop();
+      renderHistory();
+    }
+    textArea.value = '';
+    finalText = '';
+    updateButtons();
+  });
+
+  function renderHistory() {
+    if (history.length === 0) {
+      historySection.style.display = 'none';
+      return;
+    }
+    historySection.style.display = 'block';
+    historyList.innerHTML = '';
+    history.forEach(function(item, i) {
+      const btn = document.createElement('button');
+      btn.className = 'history-item';
+      btn.textContent = item;
+      btn.addEventListener('click', function() {
+        textArea.value += item;
+        finalText = textArea.value;
+        history.splice(i, 1);
+        renderHistory();
+        updateButtons();
+      });
+      historyList.appendChild(btn);
+    });
+  }
+})();
+</script>
+</body>
+</html>
